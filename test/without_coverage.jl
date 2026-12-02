@@ -11,7 +11,7 @@ using InteractiveUtils
     using AliasTables
     @static if VERSION < v"1.12.0-DEV.0"
         # These runtimes expose inference tracking, not @trace_compile.
-        # CLI --trace-compile also records first-call wrappers for cached code.
+        # Check inference directly; CLI tracing also reports the 1.2.1 baseline.
         @eval uncached_control(x) = string(x)
         Core.Compiler.Timings.reset_timings()
         Core.Compiler.__set_measure_typeinf(true)
