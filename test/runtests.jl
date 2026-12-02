@@ -166,7 +166,10 @@ end
     @test !PrecompileTools.runs_in_frozen_world(mis[1])
     getmi(f, argtypes) = Core.Compiler.specialize_method(which(f, argtypes), Tuple{typeof(f), argtypes...}, Core.svec())
     @test PrecompileTools.runs_in_frozen_world(getmi(Core.Compiler.widenconst, (Core.Const,)))
-    @test PrecompileTools.runs_in_frozen_world(getmi(Base.__require, (Base.PkgId,)))
+    for m in methods(Base.__require)
+        mi = Core.Compiler.specialize_method(m, m.sig, Core.svec())
+        @test PrecompileTools.runs_in_frozen_world(mi)
+    end
     if isdefined(Base, :JuliaLowering)
         @test PrecompileTools.runs_in_frozen_world(getmi(Base.JuliaLowering.lower, (Module, Base.Syntax)))
     end
