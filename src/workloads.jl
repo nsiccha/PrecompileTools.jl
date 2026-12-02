@@ -18,33 +18,69 @@ macro latestworld_if_toplevel()
     Expr(Symbol("latestworld-if-toplevel"))
 end
 
-function tag_newly_inferred_enable()
-    try
-        ccall(:jl_tag_newly_inferred_enable, Cvoid, ())
-    catch err
-        @warn "PrecompileTools does not support this Julia build, so workloads may not be fully precompiled" exception=err maxlog=1
+# Julia 1.10 and 1.11 expose inference timing trees instead of the tagging
+# interface introduced in Julia 1.12. Keep that compiler boundary here; the
+# workload macros, preferences, and timing output are shared across versions.
+@static if VERSION < v"1.12.0-DEV.0"
+    function tag_newly_inferred_enable()
+        Core.Compiler.Timings.reset_timings()
+        Core.Compiler.__set_measure_typeinf(true)
         return nothing
     end
-    if !Base.generating_output()   # for verbose[]
-        ccall(:jl_set_newly_inferred, Cvoid, (Any,), newly_inferred)
+
+    function tag_newly_inferred_disable()
+        Core.Compiler.__set_measure_typeinf(false)
+        Core.Compiler.Timings.close_current_timer()
+        for root in Core.Compiler.Timings._timings[1].children
+            precompile_mi(root.mi_info.mi)
+            precompile_missing_backedges(root)
+        end
+        return nothing
     end
-end
-function tag_newly_inferred_disable()
-    try
-        ccall(:jl_tag_newly_inferred_disable, Cvoid, ())
-    catch
-        return nothing   # enabling failed too, and already warned
+
+    # A callee without a backedge cannot be reached from its precompiled root
+    # by Julia's serializer (JuliaLang/julia#49617).
+    function precompile_missing_backedges(node)
+        parent = node.mi_info.mi
+        for child in node.children
+            mi = child.mi_info.mi
+            if !(isdefined(mi, :backedges) && parent in mi.backedges)
+                precompile_mi(mi)
+            end
+            precompile_missing_backedges(child)
+        end
+        return nothing
     end
-    if !Base.generating_output()   # for verbose[]
-        ccall(:jl_set_newly_inferred, Cvoid, (Any,), nothing)
-    end
-    if verbose[]
-        for ci in newly_inferred
-            ci isa Core.CodeInstance || continue
-            println(ci.def)
+else
+    function tag_newly_inferred_enable()
+        try
+            ccall(:jl_tag_newly_inferred_enable, Cvoid, ())
+        catch err
+            @warn "PrecompileTools does not support this Julia build, so workloads may not be fully precompiled" exception=err maxlog=1
+            return nothing
+        end
+        if !Base.generating_output()   # for verbose[]
+            ccall(:jl_set_newly_inferred, Cvoid, (Any,), newly_inferred)
         end
     end
-    return nothing
+    function tag_newly_inferred_disable()
+        try
+            ccall(:jl_tag_newly_inferred_disable, Cvoid, ())
+        catch
+            return nothing   # enabling failed too, and already warned
+        end
+        if !Base.generating_output()   # for verbose[]
+            ccall(:jl_set_newly_inferred, Cvoid, (Any,), nothing)
+        end
+        if verbose[]
+            for ci in newly_inferred
+                ci isa Core.CodeInstance || continue
+                println(ci.def)
+            end
+        end
+        return nothing
+    end
+
 end
 
 function print_timed(t0::UInt64, label::String)
@@ -107,9 +143,10 @@ macro compile_workload(ex::Expr)
     else
         ex = esc(ex)
     end
+    barrier = VERSION < v"1.12.0-DEV.0" ? :(Base.Experimental.@force_compile) : :($PrecompileTools.@latestworld_if_toplevel)
     ex = quote
         begin
-            $PrecompileTools.@latestworld_if_toplevel  # block inference from proceeding beyond this point (xref https://github.com/JuliaLang/julia/issues/57957)
+            $barrier  # block inference from proceeding beyond this point (xref https://github.com/JuliaLang/julia/issues/57957)
             $ex
         end
     end

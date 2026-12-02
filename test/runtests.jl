@@ -68,6 +68,7 @@ end
 
     projfile = Base.active_project()
     Pkg.activate("PC_D")
+    Pkg.develop(PackageSpec(path=dirname(@__DIR__)))
     Pkg.instantiate()
     using PC_D
 
@@ -147,12 +148,19 @@ end
     @test Set([mis[1], mis[2]]) ⊆ PrecompileTools.invalidation_leaves(invs, [])
     invs = Any[mis[1], 1, mis[2], "jl_method_table_insert", mis[2], "invalidate_mt_cache", m, "jl_method_table_insert"]
     @test PrecompileTools.invalidation_leaves(invs, []) == Set([mis[1], mis[2]])
-    # Code cached by another interpreter is not recompiled
-    foreignci = Core.CodeInstance(Core.Compiler.get_ci_mi(cis[5]), :foreign, Any, Any, nothing, nothing, Int32(0),
-                                  UInt(1), typemax(UInt), UInt32(0), nothing, nothing, Core.svec())
-    invs = Any[m, "method_globalref", cis[1], nothing, Tuple{}, "insert_backedges_callee", cis[2], Any[m], cis[3], "verify_methods", cis[4],
-               foreignci, "verify_methods", cis[4]]
-    @test PrecompileTools.invalidation_leaves([], invs) == Set(Core.Compiler.get_ci_mi.(cis[1:3]))
+    # Julia 1.12 introduced the separate edge log and foreign cache owners.
+    @static if VERSION >= v"1.12.0-DEV.0"
+        # Code cached by another interpreter is not recompiled
+        foreignci = Core.CodeInstance(Core.Compiler.get_ci_mi(cis[5]), :foreign, Any, Any, nothing, nothing, Int32(0),
+                                      UInt(1), typemax(UInt), UInt32(0), nothing, nothing, Core.svec())
+        invs = Any[m, "method_globalref", cis[1], nothing, Tuple{}, "insert_backedges_callee", cis[2], Any[m], cis[3], "verify_methods", cis[4],
+                   foreignci, "verify_methods", cis[4]]
+        @test PrecompileTools.invalidation_leaves([], invs) == Set(Core.Compiler.get_ci_mi.(cis[1:3]))
+
+    else
+        invs = Any[mis[1], "verify_methods", m]
+        @test PrecompileTools.invalidation_leaves(invs, []) == Set([mis[1]])
+    end
 
     # Compiler, lowering and code-loading code is not recompiled
     @test !PrecompileTools.runs_in_frozen_world(mis[1])

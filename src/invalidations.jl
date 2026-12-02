@@ -16,18 +16,19 @@ const ReinferUtils = isdefined(Base, :ReinferUtils) ? Base.ReinferUtils :
                      isdefined(Base, :StaticData) ? Base.StaticData : nothing
 
 function recompile_invalidations(__module__::Module, @nospecialize expr)
-    if ReinferUtils === nothing
+    if ReinferUtils === nothing && VERSION >= v"1.12.0-DEV.0"
         @warn "@recompile_invalidations does not support this Julia build, so invalidations will not be recompiled" maxlog=1
         Core.eval(__module__, expr)
         return nothing
     end
     listi = ccall(:jl_debug_method_invalidation, Any, (Cint,), 1)
-    liste = ReinferUtils.debug_method_invalidation(true)
+    # Before Julia 1.12, edge invalidations are part of the runtime log too.
+    liste = ReinferUtils === nothing ? Any[] : ReinferUtils.debug_method_invalidation(true)
     try
         Core.eval(__module__, expr)
     finally
         ccall(:jl_debug_method_invalidation, Any, (Cint,), 0)
-        ReinferUtils.debug_method_invalidation(false)
+        ReinferUtils === nothing || ReinferUtils.debug_method_invalidation(false)
     end
     if ccall(:jl_generating_output, Cint, ()) == 1
         for mi in invalidation_leaves(listi, liste)
@@ -80,7 +81,7 @@ function invalidation_leaves(listi, liste)
                     i += 2
                     continue
                 end
-                if nextitem ∈ ("jl_method_table_disable", "jl_method_table_insert")
+                if nextitem ∈ ("jl_method_table_disable", "jl_method_table_insert", "verify_methods")
                     cachequeued(nothing, 0)
                     push!(umis, item)
                 end
