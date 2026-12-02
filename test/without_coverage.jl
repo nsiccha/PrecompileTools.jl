@@ -10,20 +10,31 @@ using InteractiveUtils
     using MSort
     using AliasTables
     @static if VERSION < v"1.12.0-DEV.0"
-        # @trace_compile is unavailable on these runtimes. Trace a fresh
-        # process and inspect the same fixture calls for cache misses.
-        mktemp() do trace, io
-            close(io)
-            script = """
-                push!(LOAD_PATH, $(repr(@__DIR__)))
-                using MSort, AliasTables
+        # These runtimes expose inference tracking, not @trace_compile.
+        # CLI --trace-compile also records first-call wrappers for cached code.
+        @eval uncached_control(x) = string(x)
+        Core.Compiler.Timings.reset_timings()
+        Core.Compiler.__set_measure_typeinf(true)
+        try
+            @eval begin
                 MSort.quicksort(rand(64))
                 rand(AliasTable([1.0, 2.0]))
-                """
-            run(`$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project())) --trace-compile=$trace -e $script`)
-            missed = filter(line -> occursin(r"MSort\.|AliasTables\.", line), readlines(trace))
-            @test missed == String[]
+                uncached_control(1)
+            end
+        finally
+            Core.Compiler.__set_measure_typeinf(false)
+            Core.Compiler.Timings.close_current_timer()
         end
+        inferred = Core.MethodInstance[]
+        function collect_inferred(node)
+            push!(inferred, node.mi_info.mi)
+            foreach(collect_inferred, node.children)
+        end
+        foreach(collect_inferred, Core.Compiler.Timings._timings[1].children)
+        @test any(mi -> mi.def.name == :uncached_control, inferred)
+        @test !any(mi -> mi.def.module in (MSort, AliasTables), inferred)
+        @test !any(mi -> mi.specTypes <: Tuple{typeof(rand), AliasTable}, inferred)
+
     else
         x = rand(64)
         pipe = Pipe()
@@ -40,7 +51,6 @@ using InteractiveUtils
         redirect_stderr(oldstderr)
         str = read(pipe.out, String)
         @test isempty(str)
-
     end
 
     pop!(LOAD_PATH)
