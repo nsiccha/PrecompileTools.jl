@@ -22,7 +22,7 @@ using InteractiveUtils
                 """
             run(`$(Base.julia_cmd()) --startup-file=no --project=$(dirname(Base.active_project())) --trace-compile=$trace -e $script`)
             missed = filter(line -> occursin(r"MSort\.|AliasTables\.", line), readlines(trace))
-            @test isempty(missed)
+            @test missed == String[]
         end
     else
         x = rand(64)
